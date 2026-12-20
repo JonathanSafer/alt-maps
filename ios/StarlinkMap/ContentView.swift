@@ -9,12 +9,15 @@ struct ContentView: View {
     @AppStorage("panelMinimized") private var panelMinimized = false
     @State private var camera: MapCameraPosition = .automatic
     @State private var following = true
-    @State private var followSpan = MKCoordinateSpan(latitudeDelta: 0.0081, longitudeDelta: 0.0081)
+    @State private var followSpan = MKCoordinateSpan(latitudeDelta: 0.0284, longitudeDelta: 0.0284)
     @State private var hasCentered = false
     @State private var followArmed = false
     @State private var mapHeading = 0.0
     @State private var mapPitch = 0.0
-    @State private var cameraDistance = 1200.0
+    @State private var cameraDistance = 4200.0
+
+    private let defaultDistance = 4200.0
+    private let defaultSpan = MKCoordinateSpan(latitudeDelta: 0.0284, longitudeDelta: 0.0284)
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -36,10 +39,12 @@ struct ContentView: View {
                 MapScaleView()
             }
             .onMapCameraChange(frequency: .continuous) { context in
-                followSpan = context.region.span
-                mapHeading = context.camera.heading
-                mapPitch = context.camera.pitch
-                cameraDistance = context.camera.distance
+                if hasCentered {
+                    followSpan = context.region.span
+                    mapHeading = context.camera.heading
+                    mapPitch = context.camera.pitch
+                    cameraDistance = context.camera.distance
+                }
                 guard following, hasCentered, let displayed = model.displayed else { return }
                 let threshold = max(20, context.region.span.latitudeDelta * 111_000 * 0.05)
                 let distance = metersBetween(context.region.center, displayed.coordinate)
@@ -77,7 +82,7 @@ struct ContentView: View {
                             .frame(width: 48, height: 48)
                             .background(.ultraThinMaterial, in: Circle())
                     }
-                    .accessibilityLabel("Recenter on dish")
+                    .accessibilityLabel("Home")
                 }
                 .padding(.horizontal, 16)
 
@@ -109,13 +114,13 @@ struct ContentView: View {
 
     private func follow(_ fix: DishFix) {
         if !hasCentered {
-            followSpan = MKCoordinateSpan(latitudeDelta: 0.0081, longitudeDelta: 0.0081)
+            resetDefaultCamera()
             hasCentered = true
         }
         camera = .camera(
             MapCamera(
                 centerCoordinate: fix.coordinate,
-                distance: hasCentered ? cameraDistance : 1200,
+                distance: cameraDistance,
                 heading: mapHeading,
                 pitch: mapPitch
             )
@@ -131,11 +136,20 @@ struct ContentView: View {
     private func recenter() {
         following = true
         followArmed = false
+        resetDefaultCamera()
+        hasCentered = true
         if let displayed = model.displayed {
             follow(displayed)
         } else if let fix = model.fix {
             follow(fix)
         }
+    }
+
+    private func resetDefaultCamera() {
+        followSpan = defaultSpan
+        cameraDistance = defaultDistance
+        mapHeading = 0
+        mapPitch = 0
     }
 
     private func metersBetween(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> CLLocationDistance {
