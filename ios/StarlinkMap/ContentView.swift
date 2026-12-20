@@ -1,3 +1,4 @@
+import CoreLocation
 import MapKit
 import SwiftUI
 
@@ -6,17 +7,19 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var camera: MapCameraPosition = .automatic
     @State private var following = true
-    @State private var programmaticCamera = false
+    @State private var followSpan = MKCoordinateSpan(latitudeDelta: 0.0081, longitudeDelta: 0.0081)
+    @State private var hasCentered = false
+    @State private var followArmed = false
 
     var body: some View {
         ZStack(alignment: .top) {
             Map(position: $camera) {
-                if let fix = model.fix {
-                    Annotation("Dish", coordinate: fix.coordinate, anchor: .center) {
+                if let displayed = model.displayed {
+                    Annotation("Dish", coordinate: displayed.coordinate, anchor: .center) {
                         DishMarker()
                     }
-                    if let accuracy = fix.accuracyM, accuracy > 0 {
-                        MapCircle(center: fix.coordinate, radius: accuracy)
+                    if let accuracy = displayed.accuracyM, accuracy > 0 {
+                        MapCircle(center: displayed.coordinate, radius: accuracy)
                             .foregroundStyle(Color.accentColor.opacity(0.12))
                             .stroke(Color.accentColor.opacity(0.7), lineWidth: 1)
                     }
@@ -27,15 +30,23 @@ struct ContentView: View {
                 MapCompass()
                 MapScaleView()
             }
-            .onMapCameraChange(frequency: .onEnd) { _ in
-                if programmaticCamera {
-                    programmaticCamera = false
-                    return
-                }
-                if model.fix != nil {
+            .onMapCameraChange(frequency: .continuous) { context in
+                followSpan = context.region.span
+                guard following, hasCentered, let displayed = model.displayed else { return }
+                let threshold = max(20, context.region.span.latitudeDelta * 111_000 * 0.05)
+                let distance = metersBetween(context.region.center, displayed.coordinate)
+                if distance <= threshold {
+                    followArmed = true
+                } else if followArmed {
                     following = false
                 }
             }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 10)
+                    .onChanged { _ in
+                        following = false
+                    }
+            )
             .ignoresSafeArea()
 
             VStack(spacing: 12) {
@@ -76,30 +87,33 @@ struct ContentView: View {
                 model.stop()
             }
         }
-        .onChange(of: model.fix) { _, newFix in
-            guard following, let newFix else { return }
-            follow(newFix)
+        .onChange(of: model.displayed) { _, displayed in
+            guard following, let displayed else { return }
+            follow(displayed)
         }
     }
 
     private func follow(_ fix: DishFix) {
-        programmaticCamera = true
-        withAnimation(.easeInOut(duration: 0.45)) {
-            camera = .region(
-                MKCoordinateRegion(
-                    center: fix.coordinate,
-                    latitudinalMeters: 900,
-                    longitudinalMeters: 900
-                )
-            )
+        if !hasCentered {
+            followSpan = MKCoordinateSpan(latitudeDelta: 0.0081, longitudeDelta: 0.0081)
+            hasCentered = true
         }
+        camera = .region(MKCoordinateRegion(center: fix.coordinate, span: followSpan))
     }
 
     private func recenter() {
         following = true
-        if let fix = model.fix {
+        followArmed = false
+        if let displayed = model.displayed {
+            follow(displayed)
+        } else if let fix = model.fix {
             follow(fix)
         }
+    }
+
+    private func metersBetween(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> CLLocationDistance {
+        CLLocation(latitude: a.latitude, longitude: a.longitude)
+            .distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
     }
 }
 
@@ -221,6 +235,6 @@ private struct FixCard: View {
 
     private func isStale(now: Date) -> Bool {
         guard let timestamp = fix?.timestamp else { return false }
-        return now.timeIntervalSince(timestamp) > 25
+        return now.timeIntervalSince(timestamp) > 2
     }
 }

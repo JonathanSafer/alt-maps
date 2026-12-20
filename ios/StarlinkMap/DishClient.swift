@@ -12,6 +12,30 @@ struct DishFix: Equatable {
     var coordinate: CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: lat, longitude: lon)
     }
+
+    static func interpolate(from: DishFix, to: DishFix, t: Double) -> DishFix {
+        let u = min(1, max(0, t))
+        return DishFix(
+            lat: from.lat + (to.lat - from.lat) * u,
+            lon: from.lon + (to.lon - from.lon) * u,
+            altitude: lerp(from.altitude, to.altitude, u),
+            accuracyM: lerp(from.accuracyM, to.accuracyM, u),
+            timestamp: to.timestamp
+        )
+    }
+
+    private static func lerp(_ a: Double?, _ b: Double?, _ t: Double) -> Double? {
+        switch (a, b) {
+        case let (x?, y?):
+            return x + (y - x) * t
+        case let (x?, nil):
+            return x
+        case let (nil, y?):
+            return y
+        default:
+            return nil
+        }
+    }
 }
 
 enum DishClientError: Error, Equatable {
@@ -62,11 +86,12 @@ enum DishClient {
             return try parseGetLocationResponse(mockResponse())
         }
 
-        switch await probeLocalNetwork() {
-        case .denied:
-            throw DishClientError.localNetworkDenied
-        case .reachable, .unknown:
-            break
+        if !didProbeLocalNetwork {
+            let probe = await probeLocalNetwork(timeout: 3)
+            didProbeLocalNetwork = true
+            if probe == .denied {
+                throw DishClientError.localNetworkDenied
+            }
         }
 
         var request = URLRequest(url: handleURL)
@@ -75,21 +100,30 @@ enum DishClient {
         request.setValue("1", forHTTPHeaderField: "X-Grpc-Web")
         request.setValue("grpc-web-javascript/0.1", forHTTPHeaderField: "X-User-Agent")
         request.httpBody = getLocationFrame
-        request.timeoutInterval = 8
+        request.timeoutInterval = useLiveSession ? 1.5 : 8
 
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await (useLiveSession ? liveSession : startupSession).data(for: request)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode), data.isEmpty {
                 if http.statusCode == 401 || http.statusCode == 403 {
                     throw DishClientError.locationUnavailable
                 }
                 throw DishClientError.protocolError("HTTP \(http.statusCode) from the dish.")
             }
+            useLiveSession = true
             return try parseGetLocationResponse(data)
         } catch let error as DishClientError {
             throw error
         } catch {
-            throw classify(error)
+            let classified = classify(error)
+            if classified == .unreachable, Date().timeIntervalSince(lastPermissionProbe) > 2 {
+                lastPermissionProbe = Date()
+                let probe = await probeLocalNetwork(timeout: 0.4)
+                if probe == .denied {
+                    throw DishClientError.localNetworkDenied
+                }
+            }
+            throw classified
         }
     }
 
@@ -135,12 +169,26 @@ enum DishClient {
         )
     }
 
-    private static let session: URLSession = {
+    private static var didProbeLocalNetwork = false
+    private static var useLiveSession = false
+    private static var lastPermissionProbe = Date.distantPast
+
+    private static let startupSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.waitsForConnectivity = true
         config.timeoutIntervalForRequest = 8
         config.timeoutIntervalForResource = 12
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
+    private static let liveSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.waitsForConnectivity = false
+        config.timeoutIntervalForRequest = 1.5
+        config.timeoutIntervalForResource = 2
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpMaximumConnectionsPerHost = 1
         return URLSession(configuration: config)
     }()
 
@@ -150,7 +198,7 @@ enum DishClient {
         case unknown
     }
 
-    private static func probeLocalNetwork() async -> ProbeResult {
+    private static func probeLocalNetwork(timeout: TimeInterval) async -> ProbeResult {
         await withCheckedContinuation { continuation in
             let connection = NWConnection(
                 host: NWEndpoint.Host(dishHost),
@@ -184,7 +232,7 @@ enum DishClient {
                 }
             }
             connection.start(queue: DispatchQueue.global(qos: .userInitiated))
-            DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
                 if case .localNetworkDenied? = connection.currentPath?.unsatisfiedReason {
                     finish(.denied)
                 } else {
@@ -353,10 +401,10 @@ enum DishClient {
 
     private static func mockResponse() -> Data {
         let t = Date().timeIntervalSince1970
-        let lat = 34.0135 + 0.004 * sin(t / 25) + 0.0015 * sin(t / 7)
-        let lon = -118.495 + 0.005 * cos(t / 32) + 0.001 * cos(t / 11)
-        let alt = 28 + 3 * sin(t / 18)
-        let sigma = 2.4 + abs(sin(t / 8))
+        let lat = 34.0128 + 0.0032 * sin(t / 4.5)
+        let lon = -118.4965 + 0.0038 * cos(t / 4.5)
+        let alt = 28 + 3 * sin(t / 6)
+        let sigma = 2.4 + abs(sin(t / 3))
 
         var lla = Data()
         appendDouble(1, lat, to: &lla)
