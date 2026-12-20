@@ -6,6 +6,7 @@ struct ContentView: View {
     @StateObject private var model = LocationModel()
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("flipDishDirection") private var flipDishDirection = false
+    @AppStorage("panelMinimized") private var panelMinimized = false
     @State private var camera: MapCameraPosition = .automatic
     @State private var following = true
     @State private var followSpan = MKCoordinateSpan(latitudeDelta: 0.0081, longitudeDelta: 0.0081)
@@ -84,7 +85,8 @@ struct ContentView: View {
                     fix: model.fix,
                     isUpdating: model.isUpdating,
                     gpsInhibited: model.gpsInhibited,
-                    flipDishDirection: $flipDishDirection
+                    flipDishDirection: $flipDishDirection,
+                    minimized: $panelMinimized
                 )
             }
             .padding(.top, 12)
@@ -204,8 +206,65 @@ private struct FixCard: View {
     let isUpdating: Bool
     let gpsInhibited: Bool?
     @Binding var flipDishDirection: Bool
+    @Binding var minimized: Bool
 
     var body: some View {
+        VStack(alignment: .leading, spacing: minimized ? 8 : 12) {
+            header
+            if minimized {
+                compactSummary
+            } else {
+                details
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, minimized ? 10 : 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.horizontal, 16)
+        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: minimized)
+    }
+
+    private var header: some View {
+        HStack {
+            Capsule()
+                .fill(Color.secondary.opacity(0.45))
+                .frame(width: 36, height: 5)
+            Spacer()
+            Button {
+                setMinimized(!minimized)
+            } label: {
+                Image(systemName: minimized ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 28)
+            }
+            .accessibilityLabel(minimized ? "Expand panel" : "Minimize panel")
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if minimized { setMinimized(false) }
+        }
+        .gesture(panelDrag)
+    }
+
+    private var compactSummary: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(format(fix?.lat, digits: 5, suffix: "°"))
+            Text(format(fix?.lon, digits: 5, suffix: "°"))
+            Spacer()
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text(updatedText(now: context.date))
+                    .foregroundStyle(isStale(now: context.date) ? Color.orange : Color.secondary)
+            }
+        }
+        .font(.subheadline.monospacedDigit().weight(.semibold))
+        .contentShape(Rectangle())
+        .onTapGesture { setMinimized(false) }
+        .gesture(panelDrag)
+    }
+
+    private var details: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
                 coord("Latitude", value: format(fix?.lat, digits: 6, suffix: "°"))
@@ -228,10 +287,23 @@ private struct FixCard: View {
             Toggle("Flip direction 180°", isOn: $flipDishDirection)
                 .font(.subheadline)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .padding(.horizontal, 16)
+    }
+
+    private var panelDrag: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onEnded { value in
+                if value.translation.height > 28 {
+                    setMinimized(true)
+                } else if value.translation.height < -28 {
+                    setMinimized(false)
+                }
+            }
+    }
+
+    private func setMinimized(_ value: Bool) {
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+            minimized = value
+        }
     }
 
     private var altitudeText: String {
