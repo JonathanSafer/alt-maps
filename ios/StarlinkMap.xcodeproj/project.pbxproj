@@ -191,7 +191,8 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = StarlinkMap/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Starlink Map";
+				INFOPLIST_KEY_CFBundleDisplayName = AltMaps;
+				INFOPLIST_KEY_CFBundleName = AltMaps;
 				INFOPLIST_KEY_LSRequiresIPhoneOS = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -225,7 +226,8 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = StarlinkMap/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Starlink Map";
+				INFOPLIST_KEY_CFBundleDisplayName = AltMaps;
+				INFOPLIST_KEY_CFBundleName = AltMaps;
 				INFOPLIST_KEY_LSRequiresIPhoneOS = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

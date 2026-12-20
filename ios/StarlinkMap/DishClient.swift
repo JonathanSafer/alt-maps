@@ -73,7 +73,7 @@ enum DishClientError: Error, Equatable {
     var detail: String {
         switch self {
         case .localNetworkDenied:
-            return "Starlink Map needs Local Network permission to talk to the dish. Open Settings → Privacy & Security → Local Network, or Settings → Starlink Map, and turn Local Network on."
+            return "AltMaps needs Local Network permission to talk to the dish. Open Settings → Privacy & Security → Local Network, or Settings → AltMaps, and turn Local Network on."
         case .unreachable:
             return "Connect this iPhone to Starlink Wi‑Fi and make sure the dish is online. The dish answers at 192.168.100.1 on your local network."
         case .locationUnavailable:
