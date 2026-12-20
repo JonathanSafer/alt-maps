@@ -80,7 +80,12 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 16)
 
-                FixCard(fix: model.fix, isUpdating: model.isUpdating, flipDishDirection: $flipDishDirection)
+                FixCard(
+                    fix: model.fix,
+                    isUpdating: model.isUpdating,
+                    gpsInhibited: model.gpsInhibited,
+                    flipDishDirection: $flipDishDirection
+                )
             }
             .padding(.top, 12)
             .padding(.bottom, 10)
@@ -197,6 +202,7 @@ private struct ErrorBanner: View {
 private struct FixCard: View {
     let fix: DishFix?
     let isUpdating: Bool
+    let gpsInhibited: Bool?
     @Binding var flipDishDirection: Bool
 
     var body: some View {
@@ -213,6 +219,11 @@ private struct FixCard: View {
                 Text(updatedText(now: context.date))
                     .font(.footnote)
                     .foregroundStyle(isStale(now: context.date) ? Color.orange : Color.secondary)
+            }
+            if let gpsInhibited {
+                Text(gpsInhibited ? "GPS inhibited" : "GPS not inhibited")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
             Toggle("Flip direction 180°", isOn: $flipDishDirection)
                 .font(.subheadline)

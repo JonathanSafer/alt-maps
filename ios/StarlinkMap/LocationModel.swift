@@ -7,6 +7,7 @@ final class LocationModel: ObservableObject {
     @Published var fix: DishFix?
     @Published var displayed: DishFix?
     @Published var headingDeg: Double?
+    @Published var gpsInhibited: Bool?
     @Published var error: DishClientError?
     @Published var isUpdating = false
 
@@ -21,6 +22,7 @@ final class LocationModel: ObservableObject {
     private var lastStatusAt: Date?
     private var firstAttempt: Date?
     private var pendingError: DishClientError?
+    private var inhibitSentForActiveSession = false
 
     var statusText: String {
         if DishClient.usesMockDish {
@@ -45,6 +47,7 @@ final class LocationModel: ObservableObject {
         pollLoop = nil
         displayLoop?.cancel()
         displayLoop = nil
+        inhibitSentForActiveSession = false
     }
 
     func refresh() async {
@@ -84,6 +87,7 @@ final class LocationModel: ObservableObject {
         lastStatusAt = Date()
         do {
             orientation = try await DishClient.fetchOrientation()
+            gpsInhibited = orientation?.gpsInhibited
         } catch {
             return
         }
@@ -92,6 +96,10 @@ final class LocationModel: ObservableObject {
     private func startPolling() {
         guard pollLoop == nil else { return }
         pollLoop = Task { [weak self] in
+            if let self, !DishClient.usesMockDish, !self.inhibitSentForActiveSession {
+                self.inhibitSentForActiveSession = true
+                try? await DishClient.inhibitGps()
+            }
             while !Task.isCancelled {
                 let started = ContinuousClock.now
                 await self?.refresh()

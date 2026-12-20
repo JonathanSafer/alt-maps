@@ -42,6 +42,7 @@ struct DishOrientation: Equatable {
     var azimuthDeg: Double?
     var elevationDeg: Double?
     var tiltDeg: Double?
+    var gpsInhibited: Bool?
 
     var isFlat: Bool {
         if let elevationDeg, elevationDeg >= 80 { return true }
@@ -89,6 +90,7 @@ enum DishClient {
     static let handleURL = URL(string: "http://192.168.100.1:9201/SpaceX.API.Device.Device/Handle")!
     static let getLocationFrame = Data([0x00, 0x00, 0x00, 0x00, 0x03, 0xca, 0x3f, 0x00])
     static let getStatusFrame = Data([0x00, 0x00, 0x00, 0x00, 0x03, 0xe2, 0x3e, 0x00])
+    static let inhibitGpsFrame = Data([0x00, 0x00, 0x00, 0x00, 0x05, 0xf2, 0x7d, 0x02, 0x08, 0x01])
 
     static var usesMockDish: Bool {
         ProcessInfo.processInfo.arguments.contains("-MockDish")
@@ -109,6 +111,12 @@ enum DishClient {
         }
         let data = try await post(getStatusFrame)
         return try parseGetStatusResponse(data)
+    }
+
+    static func inhibitGps() async throws {
+        if usesMockDish { return }
+        let data = try await post(inhibitGpsFrame)
+        try parseInhibitGpsResponse(data)
     }
 
     private static func post(_ body: Data) async throws -> Data {
@@ -231,7 +239,39 @@ enum DishClient {
             tilt = first(alignment, 3)?.doubleValue ?? 0
         }
 
-        return DishOrientation(azimuthDeg: azimuth, elevationDeg: elevation, tiltDeg: tilt)
+        var gpsInhibited: Bool?
+        if let gpsField = first(status, 1015), case .bytes(let gpsBytes) = gpsField {
+            let gps = try decodeMessage(gpsBytes)
+            gpsInhibited = (first(gps, 4)?.varintValue ?? 0) != 0
+        }
+
+        return DishOrientation(
+            azimuthDeg: azimuth,
+            elevationDeg: elevation,
+            tiltDeg: tilt,
+            gpsInhibited: gpsInhibited
+        )
+    }
+
+    static func parseInhibitGpsResponse(_ data: Data) throws {
+        let parsed = try parseGrpcWeb(data)
+        if let status = parsed.trailers["grpc-status"], status != "0" {
+            let code = Int(status) ?? -1
+            let message = parsed.trailers["grpc-message"] ?? ""
+            throw classifyGrpc(code: code, message: message)
+        }
+        guard let message = parsed.messages.first else {
+            throw DishClientError.protocolError("The dish returned an empty inhibit-GPS response.")
+        }
+        let response = try decodeMessage(message)
+        if let statusField = first(response, 2), case .bytes(let statusBytes) = statusField {
+            let status = try decodeMessage(statusBytes)
+            let code = first(status, 1)?.varintValue ?? 0
+            let messageText = first(status, 2)?.stringValue ?? ""
+            if code != 0 {
+                throw classifyGrpc(code: Int(code), message: messageText)
+            }
+        }
     }
 
     private static var didProbeLocalNetwork = false
@@ -518,6 +558,9 @@ enum DishClient {
         appendFloat(1011, Float(azimuth), to: &status)
         appendFloat(1012, Float(elevation), to: &status)
         appendMessage(1027, alignment, to: &status)
+        var gps = Data()
+        appendVarintField(4, 1, to: &gps)
+        appendMessage(1015, gps, to: &status)
 
         var response = Data()
         appendMessage(2, Data(), to: &response)
