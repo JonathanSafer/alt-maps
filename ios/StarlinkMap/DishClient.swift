@@ -38,6 +38,18 @@ struct DishFix: Equatable {
     }
 }
 
+struct DishOrientation: Equatable {
+    var azimuthDeg: Double?
+    var elevationDeg: Double?
+    var tiltDeg: Double?
+
+    var isFlat: Bool {
+        if let elevationDeg, elevationDeg >= 80 { return true }
+        if let tiltDeg, tiltDeg <= 10 { return true }
+        return false
+    }
+}
+
 enum DishClientError: Error, Equatable {
     case localNetworkDenied
     case unreachable
@@ -76,6 +88,7 @@ enum DishClient {
     static let dishPort: UInt16 = 9201
     static let handleURL = URL(string: "http://192.168.100.1:9201/SpaceX.API.Device.Device/Handle")!
     static let getLocationFrame = Data([0x00, 0x00, 0x00, 0x00, 0x03, 0xca, 0x3f, 0x00])
+    static let getStatusFrame = Data([0x00, 0x00, 0x00, 0x00, 0x03, 0xe2, 0x3e, 0x00])
 
     static var usesMockDish: Bool {
         ProcessInfo.processInfo.arguments.contains("-MockDish")
@@ -86,6 +99,19 @@ enum DishClient {
             return try parseGetLocationResponse(mockResponse())
         }
 
+        let data = try await post(getLocationFrame)
+        return try parseGetLocationResponse(data)
+    }
+
+    static func fetchOrientation() async throws -> DishOrientation {
+        if usesMockDish {
+            return try parseGetStatusResponse(mockStatusResponse())
+        }
+        let data = try await post(getStatusFrame)
+        return try parseGetStatusResponse(data)
+    }
+
+    private static func post(_ body: Data) async throws -> Data {
         if !didProbeLocalNetwork {
             let probe = await probeLocalNetwork(timeout: 3)
             didProbeLocalNetwork = true
@@ -99,7 +125,7 @@ enum DishClient {
         request.setValue("application/grpc-web+proto", forHTTPHeaderField: "Content-Type")
         request.setValue("1", forHTTPHeaderField: "X-Grpc-Web")
         request.setValue("grpc-web-javascript/0.1", forHTTPHeaderField: "X-User-Agent")
-        request.httpBody = getLocationFrame
+        request.httpBody = body
         request.timeoutInterval = useLiveSession ? 1.5 : 8
 
         do {
@@ -111,7 +137,7 @@ enum DishClient {
                 throw DishClientError.protocolError("HTTP \(http.statusCode) from the dish.")
             }
             useLiveSession = true
-            return try parseGetLocationResponse(data)
+            return data
         } catch let error as DishClientError {
             throw error
         } catch {
@@ -167,6 +193,45 @@ enum DishClient {
             accuracyM: first(loc, 4)?.doubleValue,
             timestamp: Date()
         )
+    }
+
+    static func parseGetStatusResponse(_ data: Data) throws -> DishOrientation {
+        let parsed = try parseGrpcWeb(data)
+        if let status = parsed.trailers["grpc-status"], status != "0" {
+            let code = Int(status) ?? -1
+            let message = parsed.trailers["grpc-message"] ?? ""
+            throw classifyGrpc(code: code, message: message)
+        }
+        guard let message = parsed.messages.first else {
+            throw DishClientError.protocolError("The dish returned an empty status response.")
+        }
+
+        let response = try decodeMessage(message)
+        if let statusField = first(response, 2), case .bytes(let statusBytes) = statusField {
+            let status = try decodeMessage(statusBytes)
+            let code = first(status, 1)?.varintValue ?? 0
+            let messageText = first(status, 2)?.stringValue ?? ""
+            if code != 0 {
+                throw classifyGrpc(code: Int(code), message: messageText)
+            }
+        }
+
+        guard let statusField = first(response, 2004), case .bytes(let statusBytes) = statusField else {
+            throw DishClientError.protocolError("The dish did not include status data.")
+        }
+        let status = try decodeMessage(statusBytes)
+
+        var azimuth = first(status, 1011)?.doubleValue ?? 0
+        var elevation = first(status, 1012)?.doubleValue ?? 0
+        var tilt: Double?
+        if let alignmentField = first(status, 1027), case .bytes(let alignmentBytes) = alignmentField {
+            let alignment = try decodeMessage(alignmentBytes)
+            azimuth = first(alignment, 4)?.doubleValue ?? azimuth
+            elevation = first(alignment, 5)?.doubleValue ?? elevation
+            tilt = first(alignment, 3)?.doubleValue ?? 0
+        }
+
+        return DishOrientation(azimuthDeg: azimuth, elevationDeg: elevation, tiltDeg: tilt)
     }
 
     private static var didProbeLocalNetwork = false
@@ -328,6 +393,7 @@ enum DishClient {
 
         var doubleValue: Double? {
             if case .fixed64(let v) = self { return v }
+            if case .fixed32(let v) = self { return Double(v) }
             return nil
         }
 
@@ -399,8 +465,17 @@ enum DishClient {
         fields[n]?.first
     }
 
+    static func mockPhase(_ t: TimeInterval = Date().timeIntervalSince1970) -> Double {
+        t.truncatingRemainder(dividingBy: 30)
+    }
+
+    static func mockMotionTime(_ t: TimeInterval = Date().timeIntervalSince1970) -> TimeInterval {
+        let phase = mockPhase(t)
+        return phase >= 24 ? t - (phase - 24) : t
+    }
+
     private static func mockResponse() -> Data {
-        let t = Date().timeIntervalSince1970
+        let t = mockMotionTime()
         let lat = 34.0128 + 0.0032 * sin(t / 4.5)
         let lon = -118.4965 + 0.0038 * cos(t / 4.5)
         let alt = 28 + 3 * sin(t / 6)
@@ -426,6 +501,34 @@ enum DishClient {
         return framed
     }
 
+    private static func mockStatusResponse() -> Data {
+        let t = Date().timeIntervalSince1970
+        let phase = mockPhase(t)
+        let tilted = phase < 12
+        let azimuth = tilted ? (t * 18).truncatingRemainder(dividingBy: 360) : 0
+        let elevation = tilted ? 48.0 : 88.0
+        let tilt = tilted ? 42.0 : 3.0
+
+        var alignment = Data()
+        appendFloat(3, Float(tilt), to: &alignment)
+        appendFloat(4, Float(azimuth), to: &alignment)
+        appendFloat(5, Float(elevation), to: &alignment)
+
+        var status = Data()
+        appendFloat(1011, Float(azimuth), to: &status)
+        appendFloat(1012, Float(elevation), to: &status)
+        appendMessage(1027, alignment, to: &status)
+
+        var response = Data()
+        appendMessage(2, Data(), to: &response)
+        appendVarintField(3, 42, to: &response)
+        appendMessage(2004, status, to: &response)
+
+        var framed = frame(response)
+        framed.append(trailerFrame("grpc-status: 0\r\n"))
+        return framed
+    }
+
     private static func appendVarint(_ value: UInt64, to data: inout Data) {
         var n = value
         while n > 127 {
@@ -442,6 +545,12 @@ enum DishClient {
 
     private static func appendDouble(_ field: Int, _ value: Double, to data: inout Data) {
         appendVarint(UInt64((field << 3) | 1), to: &data)
+        var bits = value.bitPattern.littleEndian
+        withUnsafeBytes(of: &bits) { data.append(contentsOf: $0) }
+    }
+
+    private static func appendFloat(_ field: Int, _ value: Float, to data: inout Data) {
+        appendVarint(UInt64((field << 3) | 5), to: &data)
         var bits = value.bitPattern.littleEndian
         withUnsafeBytes(of: &bits) { data.append(contentsOf: $0) }
     }

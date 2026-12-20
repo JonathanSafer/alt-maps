@@ -5,18 +5,22 @@ import SwiftUI
 struct ContentView: View {
     @StateObject private var model = LocationModel()
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("flipDishDirection") private var flipDishDirection = false
     @State private var camera: MapCameraPosition = .automatic
     @State private var following = true
     @State private var followSpan = MKCoordinateSpan(latitudeDelta: 0.0081, longitudeDelta: 0.0081)
     @State private var hasCentered = false
     @State private var followArmed = false
+    @State private var mapHeading = 0.0
+    @State private var mapPitch = 0.0
+    @State private var cameraDistance = 1200.0
 
     var body: some View {
         ZStack(alignment: .top) {
             Map(position: $camera) {
                 if let displayed = model.displayed {
                     Annotation("Dish", coordinate: displayed.coordinate, anchor: .center) {
-                        DishMarker()
+                        DishMarker(headingDeg: arrowHeading)
                     }
                     if let accuracy = displayed.accuracyM, accuracy > 0 {
                         MapCircle(center: displayed.coordinate, radius: accuracy)
@@ -32,6 +36,9 @@ struct ContentView: View {
             }
             .onMapCameraChange(frequency: .continuous) { context in
                 followSpan = context.region.span
+                mapHeading = context.camera.heading
+                mapPitch = context.camera.pitch
+                cameraDistance = context.camera.distance
                 guard following, hasCentered, let displayed = model.displayed else { return }
                 let threshold = max(20, context.region.span.latitudeDelta * 111_000 * 0.05)
                 let distance = metersBetween(context.region.center, displayed.coordinate)
@@ -73,7 +80,7 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 16)
 
-                FixCard(fix: model.fix, isUpdating: model.isUpdating)
+                FixCard(fix: model.fix, isUpdating: model.isUpdating, flipDishDirection: $flipDishDirection)
             }
             .padding(.top, 12)
             .padding(.bottom, 10)
@@ -98,7 +105,20 @@ struct ContentView: View {
             followSpan = MKCoordinateSpan(latitudeDelta: 0.0081, longitudeDelta: 0.0081)
             hasCentered = true
         }
-        camera = .region(MKCoordinateRegion(center: fix.coordinate, span: followSpan))
+        camera = .camera(
+            MapCamera(
+                centerCoordinate: fix.coordinate,
+                distance: hasCentered ? cameraDistance : 1200,
+                heading: mapHeading,
+                pitch: mapPitch
+            )
+        )
+    }
+
+    private var arrowHeading: Double? {
+        guard let heading = model.headingDeg else { return nil }
+        let flipped = heading + (flipDishDirection ? 180 : 0)
+        return flipped - mapHeading
     }
 
     private func recenter() {
@@ -118,15 +138,18 @@ struct ContentView: View {
 }
 
 private struct DishMarker: View {
+    var headingDeg: Double?
+
     var body: some View {
         ZStack {
             Circle()
-                .fill(Color.accentColor.opacity(0.28))
-                .frame(width: 28, height: 28)
-            Circle()
-                .fill(Color.accentColor)
-                .frame(width: 14, height: 14)
-                .overlay(Circle().stroke(.white, lineWidth: 2))
+                .fill(Color.accentColor.opacity(0.22))
+                .frame(width: 34, height: 34)
+            Image(systemName: "location.north.fill")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(Color.accentColor)
+                .rotationEffect(.degrees(headingDeg ?? 0))
+                .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
         }
     }
 }
@@ -174,6 +197,7 @@ private struct ErrorBanner: View {
 private struct FixCard: View {
     let fix: DishFix?
     let isUpdating: Bool
+    @Binding var flipDishDirection: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -190,6 +214,8 @@ private struct FixCard: View {
                     .font(.footnote)
                     .foregroundStyle(isStale(now: context.date) ? Color.orange : Color.secondary)
             }
+            Toggle("Flip direction 180°", isOn: $flipDishDirection)
+                .font(.subheadline)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
