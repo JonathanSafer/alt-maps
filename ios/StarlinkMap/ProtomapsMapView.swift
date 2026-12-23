@@ -161,13 +161,13 @@ struct ProtomapsMapView: UIViewRepresentable {
             }
 
             if let accuracyOverlay {
-                mapView.removeOverlay(accuracyOverlay)
+                mapView.remove(accuracyOverlay)
                 self.accuracyOverlay = nil
             }
             if let coordinate, let accuracyM, accuracyM > 0 {
                 var coords = circleCoordinates(center: coordinate, radius: accuracyM)
                 let circle = MLNPolygon(coordinates: &coords, count: UInt(coords.count))
-                mapView.addOverlay(circle)
+                mapView.add(circle)
                 accuracyOverlay = circle
             }
         }
