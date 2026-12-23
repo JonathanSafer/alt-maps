@@ -110,6 +110,17 @@ struct ContentView: View {
             guard following, let displayed else { return }
             follow(displayed)
         }
+        .onChange(of: model.headingDeg) { _, _ in
+            followIfLocked()
+        }
+        .onChange(of: flipDishDirection) { _, _ in
+            followIfLocked()
+        }
+    }
+
+    private func followIfLocked() {
+        guard following, let displayed = model.displayed else { return }
+        follow(displayed)
     }
 
     private func follow(_ fix: DishFix) {
@@ -117,6 +128,7 @@ struct ContentView: View {
             resetDefaultCamera()
             hasCentered = true
         }
+        applyHeadingUpIfLocked()
         camera = .camera(
             MapCamera(
                 centerCoordinate: fix.coordinate,
@@ -127,10 +139,19 @@ struct ContentView: View {
         )
     }
 
-    private var arrowHeading: Double? {
+    private var dishFacingHeading: Double? {
         guard let heading = model.headingDeg else { return nil }
-        let flipped = heading + (flipDishDirection ? 180 : 0)
-        return flipped - mapHeading
+        return heading + (flipDishDirection ? 180 : 0)
+    }
+
+    private var arrowHeading: Double? {
+        guard let heading = dishFacingHeading else { return nil }
+        return heading - mapHeading
+    }
+
+    private func applyHeadingUpIfLocked() {
+        guard following, let heading = dishFacingHeading else { return }
+        mapHeading = heading
     }
 
     private func recenter() {
@@ -138,6 +159,7 @@ struct ContentView: View {
         followArmed = false
         resetDefaultCamera()
         hasCentered = true
+        applyHeadingUpIfLocked()
         if let displayed = model.displayed {
             follow(displayed)
         } else if let fix = model.fix {
