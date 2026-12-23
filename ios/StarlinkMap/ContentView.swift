@@ -1,15 +1,20 @@
 import CoreLocation
-import MapKit
 import SwiftUI
 
 struct ContentView: View {
     @StateObject private var model = LocationModel()
+    @StateObject private var maps = MapCache()
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("flipDishDirection") private var flipDishDirection = false
     @AppStorage("panelMinimized") private var panelMinimized = false
-    @State private var camera: MapCameraPosition = .automatic
+    @State private var camera = MapCameraState(
+        center: CLLocationCoordinate2D(latitude: 0, longitude: 0),
+        distance: 4200,
+        heading: 0,
+        pitch: 0
+    )
     @State private var following = true
-    @State private var followSpan = MKCoordinateSpan(latitudeDelta: 0.0284, longitudeDelta: 0.0284)
+    @State private var followSpan = 0.0284
     @State private var hasCentered = false
     @State private var followArmed = false
     @State private var mapHeading = 0.0
@@ -17,48 +22,17 @@ struct ContentView: View {
     @State private var cameraDistance = 4200.0
 
     private let defaultDistance = 4200.0
-    private let defaultSpan = MKCoordinateSpan(latitudeDelta: 0.0284, longitudeDelta: 0.0284)
 
     var body: some View {
         ZStack(alignment: .top) {
-            Map(position: $camera) {
-                if let displayed = model.displayed {
-                    Annotation("Dish", coordinate: displayed.coordinate, anchor: .center) {
-                        DishMarker(headingDeg: arrowHeading)
-                    }
-                    if let accuracy = displayed.accuracyM, accuracy > 0 {
-                        MapCircle(center: displayed.coordinate, radius: accuracy)
-                            .foregroundStyle(Color.accentColor.opacity(0.12))
-                            .stroke(Color.accentColor.opacity(0.7), lineWidth: 1)
-                    }
-                }
-            }
-            .mapStyle(.standard(elevation: .realistic))
-            .mapControls {
-                MapCompass()
-                MapScaleView()
-            }
-            .onMapCameraChange(frequency: .continuous) { context in
-                if hasCentered {
-                    followSpan = context.region.span
-                    mapHeading = context.camera.heading
-                    mapPitch = context.camera.pitch
-                    cameraDistance = context.camera.distance
-                }
-                guard following, hasCentered, let displayed = model.displayed else { return }
-                let threshold = max(20, context.region.span.latitudeDelta * 111_000 * 0.05)
-                let distance = metersBetween(context.region.center, displayed.coordinate)
-                if distance <= threshold {
-                    followArmed = true
-                } else if followArmed {
-                    following = false
-                }
-            }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 10)
-                    .onChanged { _ in
-                        following = false
-                    }
+            ProtomapsMapView(
+                styleURL: maps.styleURL,
+                camera: camera,
+                dish: model.displayed?.coordinate,
+                accuracyM: model.displayed?.accuracyM,
+                arrowHeading: arrowHeading,
+                onCameraChange: handleCameraChange,
+                onUserPan: { following = false }
             )
             .ignoresSafeArea()
 
@@ -82,6 +56,11 @@ struct ContentView: View {
                 Spacer()
 
                 HStack {
+                    Text("© OpenStreetMap")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.ultraThinMaterial, in: Capsule())
                     Spacer()
                     Button(action: recenter) {
                         Image(systemName: following ? "location.fill" : "location")
@@ -105,7 +84,10 @@ struct ContentView: View {
             .padding(.top, 12)
             .padding(.bottom, 10)
         }
-        .onAppear { model.start() }
+        .onAppear {
+            model.start()
+            maps.start()
+        }
         .onDisappear { model.stop() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -115,6 +97,9 @@ struct ContentView: View {
             }
         }
         .onChange(of: model.displayed) { _, displayed in
+            if let displayed {
+                maps.update(around: displayed.coordinate)
+            }
             guard following, let displayed else { return }
             follow(displayed)
         }
@@ -137,14 +122,30 @@ struct ContentView: View {
             hasCentered = true
         }
         applyHeadingUpIfLocked()
-        camera = .camera(
-            MapCamera(
-                centerCoordinate: fix.coordinate,
-                distance: cameraDistance,
-                heading: mapHeading,
-                pitch: mapPitch
-            )
+        camera = MapCameraState(
+            center: fix.coordinate,
+            distance: cameraDistance,
+            heading: mapHeading,
+            pitch: mapPitch
         )
+    }
+
+    private func handleCameraChange(_ state: MapCameraState, _ span: Double, _ user: Bool) {
+        if hasCentered {
+            followSpan = span
+            mapHeading = state.heading
+            mapPitch = state.pitch
+            cameraDistance = state.distance
+        }
+        guard following, hasCentered, let displayed = model.displayed else { return }
+        let threshold = max(20, followSpan * 111_000 * 0.05)
+        let distance = metersBetween(state.center, displayed.coordinate)
+        if distance <= threshold {
+            followArmed = true
+        } else if followArmed {
+            following = false
+        }
+        _ = user
     }
 
     private var dishFacingHeading: Double? {
@@ -176,7 +177,7 @@ struct ContentView: View {
     }
 
     private func resetDefaultCamera() {
-        followSpan = defaultSpan
+        followSpan = 0.0284
         cameraDistance = defaultDistance
         mapHeading = 0
         mapPitch = 0
