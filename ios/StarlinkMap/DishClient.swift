@@ -38,11 +38,28 @@ struct DishFix: Equatable {
     }
 }
 
+struct DishOutage: Equatable {
+    var cause: Int
+    var startTimestampNs: Int64
+    var durationNs: UInt64
+    var didSwitch: Bool
+}
+
+struct DishOutageClock: Equatable {
+    var durationNs: UInt64
+    var sampledAt: Date
+
+    func elapsed(at now: Date) -> TimeInterval {
+        Double(durationNs) / 1_000_000_000 + max(0, now.timeIntervalSince(sampledAt))
+    }
+}
+
 struct DishOrientation: Equatable {
     var azimuthDeg: Double?
     var elevationDeg: Double?
     var tiltDeg: Double?
     var gpsInhibited: Bool?
+    var outage: DishOutage?
 
     var isFlat: Bool {
         if let elevationDeg, elevationDeg >= 80 { return true }
@@ -245,11 +262,23 @@ enum DishClient {
             gpsInhibited = (first(gps, 4)?.varintValue ?? 0) != 0
         }
 
+        var outage: DishOutage?
+        if let outageField = first(status, 1014), case .bytes(let outageBytes) = outageField {
+            let parsed = try decodeMessage(outageBytes)
+            outage = DishOutage(
+                cause: Int(first(parsed, 1)?.varintValue ?? 0),
+                startTimestampNs: first(parsed, 2)?.int64Value ?? 0,
+                durationNs: first(parsed, 3)?.varintValue ?? 0,
+                didSwitch: (first(parsed, 4)?.varintValue ?? 0) != 0
+            )
+        }
+
         return DishOrientation(
             azimuthDeg: azimuth,
             elevationDeg: elevation,
             tiltDeg: tilt,
-            gpsInhibited: gpsInhibited
+            gpsInhibited: gpsInhibited,
+            outage: outage
         )
     }
 
@@ -431,6 +460,11 @@ enum DishClient {
             return nil
         }
 
+        var int64Value: Int64? {
+            if case .varint(let v) = self { return Int64(bitPattern: v) }
+            return nil
+        }
+
         var doubleValue: Double? {
             if case .fixed64(let v) = self { return v }
             if case .fixed32(let v) = self { return Double(v) }
@@ -561,6 +595,12 @@ enum DishClient {
         var gps = Data()
         appendVarintField(4, 1, to: &gps)
         appendMessage(1015, gps, to: &status)
+        if phase >= 24 {
+            var outage = Data()
+            appendVarintField(1, 6, to: &outage)
+            appendVarintField(3, UInt64((phase - 24) * 1_000_000_000), to: &outage)
+            appendMessage(1014, outage, to: &status)
+        }
 
         var response = Data()
         appendMessage(2, Data(), to: &response)

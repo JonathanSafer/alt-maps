@@ -63,6 +63,14 @@ struct ContentView: View {
             .ignoresSafeArea()
 
             VStack(spacing: 12) {
+                if let outage = model.outage {
+                    HStack {
+                        OutageBadge(outage: outage)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                }
+
                 if let error = model.error {
                     ErrorBanner(error: error) {
                         Task { await model.refresh() }
@@ -194,6 +202,34 @@ private struct DishMarker: View {
                 .rotationEffect(.degrees(headingDeg ?? 0))
                 .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
         }
+    }
+}
+
+private struct OutageBadge: View {
+    let outage: DishOutageClock
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.1)) { context in
+            Text(label(at: context.date))
+                .font(.caption.monospacedDigit().weight(.semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+        }
+        .accessibilityLabel("Outage duration")
+    }
+
+    private func label(at now: Date) -> String {
+        let seconds = outage.elapsed(at: now)
+        if seconds < 60 {
+            return String(format: "Outage %.1fs", seconds)
+        }
+        let total = Int(seconds)
+        if total < 3600 {
+            return String(format: "Outage %d:%02d", total / 60, total % 60)
+        }
+        return String(format: "Outage %d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
     }
 }
 

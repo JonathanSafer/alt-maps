@@ -8,6 +8,7 @@ final class LocationModel: ObservableObject {
     @Published var displayed: DishFix?
     @Published var headingDeg: Double?
     @Published var gpsInhibited: Bool?
+    @Published var outage: DishOutageClock?
     @Published var error: DishClientError?
     @Published var isUpdating = false
 
@@ -29,7 +30,7 @@ final class LocationModel: ObservableObject {
             let phase = DishClient.mockPhase()
             if phase < 12 { return "Mock dish · azimuth" }
             if phase < 24 { return "Mock dish · flat, moving" }
-            return "Mock dish · flat, stopped"
+            return "Mock dish · outage"
         }
         if isUpdating && fix == nil {
             return "Looking for the dish…"
@@ -88,6 +89,11 @@ final class LocationModel: ObservableObject {
         do {
             orientation = try await DishClient.fetchOrientation()
             gpsInhibited = orientation?.gpsInhibited
+            if let active = orientation?.outage {
+                outage = DishOutageClock(durationNs: active.durationNs, sampledAt: Date())
+            } else {
+                outage = nil
+            }
         } catch {
             return
         }
